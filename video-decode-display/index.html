@@ -17,7 +17,7 @@
   <p>
     Renderer:
     <label for="renderer_2d">
-      <input id="renderer_2d" type="radio" name="renderer" value="2d" checked> 2D
+      <input id="renderer_2d" type="radio" name="renderer" value="2d"> 2D
     </label>
     <label for="renderer_webgl">
       <input id="renderer_webgl" type="radio" name="renderer" value="webgl"> WebGL
@@ -28,26 +28,33 @@
     <label for="renderer_webgpu">
       <input id="renderer_webgpu" type="radio" name="renderer" value="webgpu"> WebGPU
     </label>
+    <label for="renderer_none">
+      <input id="renderer_none" type="radio" name="renderer" value="none" checked> None (decode only)
+    </label>
+  </p>
+
+  <p>
+    Video file:
+    <select id="video_file">
+      <option>bbb_video_avc_frag.mp4</option>
+      <option>bbb_video_hevc_frag.mp4</option>
+      <option>bbb_video_vp9_frag.mp4</option>
+      <option>bbb_video_av1_frag.mp4</option>
+      <option>tearsofsteel_avc.mp4</option>
+      <option>tearsofsteel_hevc.mp4</option>
+      <option>tearsofsteel_vp9.mp4</option>
+      <option>tearsofsteel_av1.mp4</option>
+    </select>
   </p>
 
   <p>
     Video Codec:
-    <label for="video_codec_h264">
-      <input id="video_codec_h264" type="radio" name="video_codec" value="avc" checked> H.264
-    </label>
-    <label for="video_codec_h265">
-      <input id="video_codec_h265" type="radio" name="video_codec" value="hevc"> H.265
-    </label>
-    <label for="video_codec_vp8">
-      <input id="video_codec_vp8" type="radio" name="video_codec" value="vp8"> VP8
-    </label>
-    <label for="video_codec_vp9">
-      <input id="video_codec_vp9" type="radio" name="video_codec" value="vp9"> VP9
-    </label>
-    <label for="video_codec_av1">
-      <input id="video_codec_av1" type="radio" name="video_codec" value="av1"> AV1
-    </label>
+    <span id="codec_label"></span>
   </p>
+
+  <!-- URL parameters: src=<file name>, renderer=2d|webgl|webgl2|webgpu|none, repeat=<N passes without
+       resetting the decoder>, accel=prefer-hardware|prefer-software|no-preference, auto=1 (start immediately). -->
+
 
   <p>
     <button id="start">Start</button>
@@ -58,6 +65,7 @@
     <tr><th align="right">Demux</th><td id="demux">Not started</td></tr>
     <tr><th align="right">Decode</th><td id="decode">Not started</td></tr>
     <tr><th align="right">Render</th><td id="render">Not started</td></tr>
+    <tr><th align="right">Result</th><td id="result">-</td></tr>
   </table>
 
   <canvas></canvas>
@@ -77,24 +85,49 @@
       demux: document.querySelector("#demux"),
       decode: document.querySelector("#decode"),
       render: document.querySelector("#render"),
+      result: document.querySelector("#result"),
     };
 
     function setStatus(message) {
       for (const key in message.data) {
-        status[key].innerText = message.data[key];
+        if (key === "result") {
+          // Final summary from the worker, also readable by automation.
+          const r = window.__result = message.data.result;
+          status.result.innerText = `${r.fps_mid === null ? "n/a" : r.fps_mid.toFixed(0)} fps (steady), ${r.frames} frames`;
+        } else {
+          status[key].innerText = message.data[key];
+        }
       }
     }
 
+    // URL parameters (see comment above).
+    const params = new URLSearchParams(location.search);
+    if (params.has("src")) document.querySelector("#video_file").value = params.get("src");
+    if (params.has("renderer")) document.querySelector(`input[name="renderer"][value="${params.get("renderer")}"]`).checked = true;
+
+    // Codec label next to the file select, derived from the file name.
+    const fileSelect = document.querySelector("#video_file");
+    function updateCodecLabel() {
+      const names = {avc: "H.264", hevc: "H.265", vp9: "VP9", av1: "AV1"};
+      const codec = Object.keys(names).find(c => fileSelect.value.includes(c));
+      document.querySelector("#codec_label").innerText = codec ? names[codec] : "";
+    }
+    fileSelect.addEventListener("change", updateCodecLabel);
+    updateCodecLabel();
+
     // Worker setup.
     function start() {
-      const videoCodec = document.querySelector("input[name=\"video_codec\"]:checked").value;
-      const dataUri = `../data/bbb_video_${videoCodec}_frag.mp4`;
+      const dataUri = `../data/${document.querySelector("#video_file").value}`;
       const rendererName = document.querySelector("input[name=\"renderer\"]:checked").value;
+      const repeat = Number(params.get("repeat") || 1);
+      const accel = params.get("accel") || "prefer-hardware";
       const canvas = document.querySelector("canvas").transferControlToOffscreen();
       const worker = new Worker("./worker.js");
       worker.addEventListener("message", setStatus);
-      worker.postMessage({dataUri, rendererName, canvas}, [canvas]);
+      worker.postMessage({dataUri, rendererName, canvas, repeat, accel}, [canvas]);
     }
+
+    if (params.get("auto") === "1") startButton.click();
   </script>
 </body>
 </html>
